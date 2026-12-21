@@ -10,9 +10,16 @@ const dist = path.join(root, "dist");
 const port = Number(process.env.PORT || 8787);
 const peers = new Map();
 const catalog = new Map();
+const sharedTracks = new Map();
+const popularTracks = new Map();
 const MAX_FILE_BYTES = 500 * 1024 * 1024;
 const MAX_CATALOG_TRACKS = 500;
 const MAX_SEARCH_RESULTS = 100;
+const MAX_POPULAR_TRACKS = 5000;
+const MAX_TRACK_PLAY_EVENTS = 10000;
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const PLAY_DEBOUNCE_MS = 30 * 1000;
+const TRACK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const mimeTypes = new Map([
   [".css", "text/css; charset=utf-8"],
   [".html", "text/html; charset=utf-8"],
@@ -34,6 +41,10 @@ function notifyCatalogChanged() {
   for (const socket of peers.values()) send(socket, { type: "catalog-changed" });
 }
 
+function notifyPopularChanged() {
+  for (const socket of peers.values()) send(socket, { type: "popular-changed" });
+}
+
 function normalizeSearchText(value) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
@@ -42,7 +53,9 @@ function sanitizeCatalogTracks(tracks) {
   if (!Array.isArray(tracks) || tracks.length > MAX_CATALOG_TRACKS) return null;
   const sanitized = [];
   for (const track of tracks) {
+    const id = track?.id ?? null;
     if (
+      (id !== null && (typeof id !== "string" || !TRACK_ID_PATTERN.test(id))) ||
       typeof track?.name !== "string" ||
       !track.name.trim() ||
       track.name.length > 240 ||
@@ -50,9 +63,66 @@ function sanitizeCatalogTracks(tracks) {
       track.size < 0 ||
       track.size > MAX_FILE_BYTES
     ) return null;
-    sanitized.push({ name: track.name, size: track.size });
+    sanitized.push({ id, name: track.name, size: track.size });
   }
   return sanitized;
+}
+
+function replaceSharedTracks(peerId, previousTracks, tracks) {
+  for (const track of previousTracks) {
+    if (track.id && sharedTracks.get(track.id)?.peerId === peerId) {
+      sharedTracks.delete(track.id);
+    }
+  }
+  for (const track of tracks) {
+    if (!track.id) continue;
+    sharedTracks.set(track.id, { peerId, name: track.name, size: track.size });
+    const popular = popularTracks.get(track.id);
+    if (popular) {
+      popular.name = track.name;
+      popular.size = track.size;
+    }
+  }
+}
+
+function recordPlay(trackId, now) {
+  const published = sharedTracks.get(trackId);
+  if (!published) return false;
+  let track = popularTracks.get(trackId);
+  if (!track) {
+    if (popularTracks.size >= MAX_POPULAR_TRACKS) return false;
+    track = { name: published.name, size: published.size, plays: [] };
+    popularTracks.set(trackId, track);
+  }
+
+  const cutoff = now - WEEK_MS;
+  track.plays = track.plays.filter((playedAt) => playedAt >= cutoff);
+  if (track.plays.length >= MAX_TRACK_PLAY_EVENTS) track.plays.shift();
+  track.plays.push(now);
+  return true;
+}
+
+function getPopularTracks(now) {
+  const cutoff = now - WEEK_MS;
+  const results = [];
+  for (const [trackId, track] of popularTracks) {
+    track.plays = track.plays.filter((playedAt) => playedAt >= cutoff);
+    if (!track.plays.length) {
+      if (!sharedTracks.has(trackId)) popularTracks.delete(trackId);
+      continue;
+    }
+    const published = sharedTracks.get(trackId);
+    results.push({
+      trackId,
+      name: published?.name ?? track.name,
+      size: published?.size ?? track.size,
+      plays: track.plays.length,
+      peerId: published?.peerId ?? null,
+    });
+  }
+  return results
+    .sort((a, b) => b.plays - a.plays || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+    .slice(0, 10);
 }
 
 async function serveFile(request, response) {
@@ -106,11 +176,17 @@ webSocketServer.on("connection", (socket) => {
   const removePeer = () => {
     if (peers.get(peerId) !== socket) return;
     peers.delete(peerId);
-    if (catalog.delete(peerId)) notifyCatalogChanged();
+    const tracks = catalog.get(peerId) ?? [];
+    if (catalog.delete(peerId)) {
+      replaceSharedTracks(peerId, tracks, []);
+      notifyCatalogChanged();
+      notifyPopularChanged();
+    }
   };
 
   let windowStarted = Date.now();
   let messageCount = 0;
+  const lastPlayByTrack = new Map();
   socket.on("message", (raw) => {
     const now = Date.now();
     if (now - windowStarted > 10_000) {
@@ -139,9 +215,11 @@ webSocketServer.on("connection", (socket) => {
       }
       const previous = catalog.get(peerId) ?? [];
       if (JSON.stringify(previous) !== JSON.stringify(tracks)) {
+        replaceSharedTracks(peerId, previous, tracks);
         if (tracks.length) catalog.set(peerId, tracks);
         else catalog.delete(peerId);
         notifyCatalogChanged();
+        notifyPopularChanged();
       }
       return;
     }
@@ -162,7 +240,7 @@ webSocketServer.on("connection", (socket) => {
         if (ownerId === peerId || peers.get(ownerId)?.readyState !== WebSocket.OPEN) continue;
         for (const track of tracks) {
           if (normalizeSearchText(track.name).includes(normalizedQuery)) {
-            matches.push({ peerId: ownerId, name: track.name, size: track.size });
+            matches.push({ peerId: ownerId, trackId: track.id, name: track.name, size: track.size });
           }
         }
       }
@@ -173,6 +251,32 @@ webSocketServer.on("connection", (socket) => {
         query,
         total: matches.length,
         results: matches.slice(0, MAX_SEARCH_RESULTS),
+      });
+      return;
+    }
+    if (message.type === "play-event") {
+      if (typeof message.trackId !== "string" || !TRACK_ID_PATTERN.test(message.trackId)) return;
+      const now = Date.now();
+      const lastPlay = lastPlayByTrack.get(message.trackId) ?? 0;
+      if (now - lastPlay < PLAY_DEBOUNCE_MS) return;
+      if (recordPlay(message.trackId, now)) {
+        lastPlayByTrack.set(message.trackId, now);
+        if (lastPlayByTrack.size > MAX_CATALOG_TRACKS) {
+          lastPlayByTrack.delete(lastPlayByTrack.keys().next().value);
+        }
+        notifyPopularChanged();
+      }
+      return;
+    }
+    if (message.type === "popular-request") {
+      if (!Number.isSafeInteger(message.requestId)) {
+        sendError(socket, "La solicitud del ranking no es válida.");
+        return;
+      }
+      send(socket, {
+        type: "popular-results",
+        requestId: message.requestId,
+        results: getPopularTracks(Date.now()),
       });
       return;
     }
