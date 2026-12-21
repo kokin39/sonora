@@ -19,11 +19,14 @@ const state = {
   catalogResults: [],
   catalogTotal: 0,
   catalogLoading: false,
+  catalogSearchTimer: null,
   popularTracks: [],
   popularRequestId: 0,
   popularLoading: false,
   downloads: new Map(),
+  pendingCatalogTracks: new Map(),
   outgoing: new Set(),
+  autoShareImports: false,
   currentTrack: null,
   currentUrl: null,
   currentPlaybackCounted: false,
@@ -75,8 +78,8 @@ function renderTracks() {
   list.replaceChildren();
   $("#track-count").textContent = `${state.tracks.length} ${state.tracks.length === 1 ? "canción" : "canciones"}`;
   $("#library-summary").textContent = state.tracks.length
-    ? `${state.tracks.length} ${state.tracks.length === 1 ? "archivo importado" : "archivos importados"} en este dispositivo. Al compartir, el nombre y el tamaño se publican en el catálogo.`
-    : "Importa audio desde este dispositivo. Solo se publica lo que marques como Compartir.";
+    ? `${state.tracks.length} ${state.tracks.length === 1 ? "archivo importado" : "archivos importados"} en este dispositivo. Comparte cada pista o activa Publicar al importar.`
+    : "Importa audio desde este dispositivo. Tú eliges si cada pista se comparte manualmente o al importarla.";
   $("#empty-library").hidden = state.tracks.length > 0;
   $("#clear-library").disabled = state.tracks.length === 0;
 
@@ -254,12 +257,16 @@ function renderCatalog() {
     status.textContent = "Busca por nombre entre las canciones públicas de usuarios en línea.";
     return;
   }
+  if (state.catalogQuery.length < 2) {
+    status.textContent = "Escribe al menos dos caracteres para buscar.";
+    return;
+  }
   if (state.catalogLoading) {
     status.textContent = "Buscando canciones…";
     return;
   }
   if (!state.catalogResults.length) {
-    status.textContent = `No encontramos “${state.catalogQuery}”. En el celular importa el archivo en Sonora, activa Compartir y mantén la página abierta.`;
+    status.textContent = `No encontramos “${state.catalogQuery}”. El dueño debe importar la canción en Sonora y mantenerla compartida y en línea.`;
     return;
   }
 
@@ -278,23 +285,28 @@ function renderCatalog() {
     name.title = track.name;
     const metadata = document.createElement("span");
     metadata.className = "track-meta";
-    metadata.textContent = `${formatBytes(track.size)} · Usuario ${track.peerId}`;
+    const peer = state.peers.find((item) => item.peerId === track.peerId);
+    metadata.textContent = `${formatBytes(track.size)} · ${peer?.status === "connected" ? "Conectado" : "En línea"}`;
     details.append(name, metadata);
 
-    const peer = state.peers.find((item) => item.peerId === track.peerId);
-    const connect = createButton(
-      peer?.status === "connected" ? "Conectado" : peer ? "Conectando…" : "Conectar",
+    const transferKey = `${track.peerId}:${track.trackId}`;
+    const receiving = state.downloads.has(transferKey);
+    const connecting = state.pendingCatalogTracks.has(track.peerId) || peer?.status === "connecting";
+    const listen = createButton(
+      receiving ? "Recibiendo…" : connecting ? "Conectando…" : peer?.status === "connected" ? "Recibir y escuchar" : "Escuchar",
       "button button-secondary catalog-connect",
-      `Conectar con el usuario ${track.peerId}`,
-      () => connectToPeer(track.peerId),
+      `Recibir y escuchar ${track.name}`,
+      () => receiveCatalogTrack(track),
     );
-    connect.disabled = network.state !== "online" || Boolean(peer);
-    row.append(details, connect);
+    listen.disabled = network.state !== "online" || !track.trackId || receiving || connecting;
+    row.append(details, listen);
     results.append(row);
   }
 }
 
 function searchPublicCatalog(query) {
+  clearTimeout(state.catalogSearchTimer);
+  state.catalogSearchTimer = null;
   state.catalogQuery = query.trim();
   state.catalogResults = [];
   state.catalogTotal = 0;
@@ -324,6 +336,35 @@ async function connectToPeer(peerId) {
     await network.connect(peerId);
     showToast(`Invitación enviada a ${peerId}. El usuario debe aceptarla.`);
   } catch (error) {
+    showToast(error.message);
+  }
+}
+
+async function receiveCatalogTrack(track) {
+  if (!track.trackId || !track.peerId) {
+    showToast("No se pudo identificar esta pista. Actualiza la búsqueda e inténtalo de nuevo.");
+    return;
+  }
+  const peer = state.peers.find((item) => item.peerId === track.peerId);
+  const requestedTrack = { id: track.trackId, name: track.name, size: track.size };
+  if (peer?.status === "connected") {
+    await requestTrack(track.peerId, requestedTrack, { autoPlay: true });
+    return;
+  }
+  if (state.pendingCatalogTracks.has(track.peerId)) return;
+  state.pendingCatalogTracks.set(track.peerId, requestedTrack);
+  renderCatalog();
+  if (peer?.status === "connecting") {
+    showToast(`Esperando conexión para recibir “${track.name}”…`);
+    return;
+  }
+  if (peer) network.closePeer(track.peerId);
+  try {
+    await network.connect(track.peerId, track.trackId);
+    showToast(`Conectando para recibir “${track.name}”…`);
+  } catch (error) {
+    state.pendingCatalogTracks.delete(track.peerId);
+    renderCatalog();
     showToast(error.message);
   }
 }
@@ -431,7 +472,7 @@ function updateConnectionsEmptyState() {
   $("#empty-connections").hidden = hasActivity;
 }
 
-async function requestTrack(peerId, track) {
+async function requestTrack(peerId, track, { autoPlay = false } = {}) {
   if (track.size > MAX_FILE_BYTES) {
     showToast("Este archivo supera el límite de recepción de 500 MB.");
     return;
@@ -442,13 +483,15 @@ async function requestTrack(peerId, track) {
   }
   const key = `${peerId}:${track.id}`;
   if (state.downloads.has(key)) return;
-  state.downloads.set(key, { track, chunks: [], received: 0 });
+  state.downloads.set(key, { track, chunks: [], received: 0, autoPlay });
   if (!network.send(peerId, { type: "get-file", trackId: track.id })) {
     state.downloads.delete(key);
+    renderCatalog();
     showToast("El dispositivo ya no está conectado.");
     return;
   }
   renderRemoteLibraries();
+  renderCatalog();
 }
 
 async function handlePeerData(peerId, data) {
@@ -505,6 +548,7 @@ async function handlePeerData(peerId, data) {
       network.send(peerId, { type: "file-cancel", trackId: message.trackId });
       state.downloads.delete(key);
       renderRemoteLibraries();
+      renderCatalog();
       return;
     }
     download.started = true;
@@ -520,6 +564,7 @@ async function handlePeerData(peerId, data) {
     const key = `${peerId}:${message.trackId}`;
     state.downloads.delete(key);
     renderRemoteLibraries();
+    renderCatalog();
     if (message.type === "file-error") showToast(message.message || "El otro dispositivo no pudo enviar el archivo.");
   }
 }
@@ -533,6 +578,7 @@ function receiveChunk(peerId, chunk) {
     state.downloads.delete(key);
     showToast("La transferencia no coincide con el tamaño anunciado.");
     renderRemoteLibraries();
+    renderCatalog();
     return;
   }
   record.chunks.push(chunk);
@@ -545,6 +591,7 @@ async function finishDownload(peerId, trackId) {
     state.downloads.delete(key);
     showToast("La transferencia terminó incompleta; no se guardó el archivo.");
     renderRemoteLibraries();
+    renderCatalog();
     return;
   }
   try {
@@ -557,10 +604,17 @@ async function finishDownload(peerId, trackId) {
     state.downloads.delete(key);
     renderTracks();
     renderRemoteLibraries();
+    renderCatalog();
     showToast(`“${saved.name}” se guardó en tu biblioteca local.`);
+    if (record.autoPlay) {
+      await playTrack(saved, {
+        failureMessage: `“${saved.name}” ya está guardada, pero no se pudo reproducir automáticamente. Toca Reproducir; si sigue sin sonar, el navegador quizá no admita este formato.`,
+      });
+    }
   } catch (error) {
     state.downloads.delete(key);
     renderRemoteLibraries();
+    renderCatalog();
     showToast(`No se pudo guardar la transferencia: ${error.message}`);
   }
 }
@@ -617,7 +671,7 @@ function countCurrentPlayback() {
   if (trackId && network.recordPlay(trackId)) state.currentPlaybackCounted = true;
 }
 
-async function playTrack(track) {
+async function playTrack(track, { failureMessage } = {}) {
   if (state.currentTrack?.id !== track.id) setCurrentTrack(track);
   try {
     await audio.play();
@@ -626,8 +680,10 @@ async function playTrack(track) {
     $("#play-toggle").setAttribute("aria-label", "Pausar");
     $("#play-toggle").title = "Pausar";
     if (state.audioContext?.state === "suspended") await state.audioContext.resume();
+    return true;
   } catch (error) {
-    showToast(`No se pudo reproducir este archivo: ${error.message}`);
+    showToast(failureMessage || `No se pudo reproducir este archivo: ${error.message}`);
+    return false;
   }
 }
 
@@ -702,6 +758,7 @@ function drawVisualizer() {
 }
 
 async function importFiles(files) {
+  let imported = false;
   for (const file of files) {
     if (!file.type.startsWith("audio/") && !/\.(mp3|m4a|aac|wav|ogg|flac|opus|aiff)$/i.test(file.name)) {
       showToast(`“${file.name}” no parece ser un archivo de audio.`);
@@ -712,17 +769,37 @@ async function importFiles(files) {
     );
     if (duplicate) continue;
     try {
-      const track = createTrack(file);
+      const track = createTrack(file, state.autoShareImports);
       await saveTrack(track);
       state.tracks.push(track);
+      imported = true;
     } catch (error) {
       showToast(`No se pudo importar “${file.name}”: ${error.message}`);
     }
   }
   renderTracks();
+  if (imported) {
+    syncLibraries();
+    syncCatalog();
+  }
 }
 
 function setupEvents() {
+  const autoShareControl = $("#auto-share-imports");
+  autoShareControl.checked = state.autoShareImports;
+  autoShareControl.addEventListener("change", () => {
+    const previousValue = state.autoShareImports;
+    try {
+      localStorage.setItem("sonora-auto-share-imports", String(autoShareControl.checked));
+      state.autoShareImports = autoShareControl.checked;
+      showToast(state.autoShareImports
+        ? "Las próximas importaciones se compartirán automáticamente."
+        : "La publicación automática quedó desactivada.");
+    } catch (error) {
+      autoShareControl.checked = previousValue;
+      showToast(`No se pudo guardar esta preferencia: ${error.message}`);
+    }
+  });
   $("#audio-picker").addEventListener("change", async (event) => {
     await importFiles([...event.target.files]);
     event.target.value = "";
@@ -735,6 +812,19 @@ function setupEvents() {
   $("#catalog-form").addEventListener("submit", (event) => {
     event.preventDefault();
     searchPublicCatalog($("#catalog-query").value);
+  });
+  $("#catalog-query").addEventListener("input", (event) => {
+    clearTimeout(state.catalogSearchTimer);
+    const query = event.target.value.trim();
+    if (query.length < 2) {
+      state.catalogQuery = query;
+      state.catalogResults = [];
+      state.catalogTotal = 0;
+      state.catalogLoading = false;
+      renderCatalog();
+      return;
+    }
+    state.catalogSearchTimer = setTimeout(() => searchPublicCatalog(query), 250);
   });
   $("#copy-code").addEventListener("click", async () => {
     const code = $("#my-peer-code").textContent;
@@ -812,7 +902,11 @@ function setupEvents() {
     if (state.catalogQuery.length >= 2) searchPublicCatalog(state.catalogQuery);
     if (!audio.paused) countCurrentPlayback();
   });
-  network.addEventListener("error", (event) => showToast(event.detail.message));
+  network.addEventListener("error", (event) => {
+    const { peerId, message } = event.detail;
+    if (peerId && state.pendingCatalogTracks.has(peerId)) network.closePeer(peerId);
+    showToast(message);
+  });
   network.addEventListener("catalog-results", (event) => {
     const result = event.detail;
     if (result.requestId !== state.catalogRequestId || result.query !== state.catalogQuery) return;
@@ -840,23 +934,43 @@ function setupEvents() {
   });
   network.addEventListener("popular-changed", loadPopularTracks);
   network.addEventListener("incoming", (event) => {
-    if (event.detail.removed) state.incoming.delete(event.detail.peerId);
-    else state.incoming.add(event.detail.peerId);
+    if (event.detail.removed) {
+      state.incoming.delete(event.detail.peerId);
+    } else {
+      const requestedTrack = state.tracks.find(
+        (track) => track.id === event.detail.trackId && track.shared,
+      );
+      if (requestedTrack) {
+        network.accept(event.detail.peerId).catch((error) => showToast(error.message));
+        return;
+      }
+      state.incoming.add(event.detail.peerId);
+    }
     renderIncoming();
   });
   network.addEventListener("peers", (event) => {
     state.peers = event.detail.peers;
     renderPeers();
   });
-  network.addEventListener("ready", () => syncLibraries());
+  network.addEventListener("ready", (event) => {
+    syncLibraries();
+    const requestedTrack = state.pendingCatalogTracks.get(event.detail.peerId);
+    if (requestedTrack) {
+      state.pendingCatalogTracks.delete(event.detail.peerId);
+      renderCatalog();
+      requestTrack(event.detail.peerId, requestedTrack, { autoPlay: true });
+    }
+  });
   network.addEventListener("data", (event) => handlePeerData(event.detail.peerId, event.detail.data));
   network.addEventListener("closed", (event) => {
     const { peerId } = event.detail;
     state.remoteLibraries.delete(peerId);
+    state.pendingCatalogTracks.delete(peerId);
     for (const key of state.downloads.keys()) {
       if (key.startsWith(`${peerId}:`)) state.downloads.delete(key);
     }
     renderRemoteLibraries();
+    renderCatalog();
   });
 
   document.querySelectorAll(".view-switch[data-view]").forEach((button) => {
@@ -867,7 +981,7 @@ function setupEvents() {
 
 const viewCopy = {
   library: ["Tu biblioteca", "Tu música, guardada en este dispositivo."],
-  catalog: ["Explorar", "Encuentra canciones públicas de otros oyentes."],
+  catalog: ["Explorar", "Busca y escucha canciones compartidas directamente desde los resultados."],
   sharing: ["Compartir", "Tú decides qué canciones aparecen en el catálogo."],
   connections: ["Conexiones", "Recibe música directamente desde otros dispositivos."],
 };
@@ -890,6 +1004,11 @@ function setView(viewName) {
 }
 
 async function initialize() {
+  try {
+    state.autoShareImports = localStorage.getItem("sonora-auto-share-imports") === "true";
+  } catch (error) {
+    showToast(`No se pudo leer la preferencia de publicación automática: ${error.message}`);
+  }
   setupEvents();
   audio.volume = Number($("#volume").value);
   try {

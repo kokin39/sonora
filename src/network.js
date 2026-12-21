@@ -1,5 +1,6 @@
 const MAX_FILE_BYTES = 500 * 1024 * 1024;
 const CHUNK_BYTES = 64 * 1024;
+const TRACK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function emit(target, type, detail = {}) {
   target.dispatchEvent(new CustomEvent(type, { detail }));
@@ -120,7 +121,10 @@ export class PeerNetwork extends EventTarget {
       return;
     }
     if (message.type === "error") {
-      emit(this, "error", { message: message.message });
+      emit(this, "error", {
+        message: message.message,
+        ...(typeof message.target === "string" ? { peerId: message.target } : {}),
+      });
       return;
     }
     if (message.type === "catalog-results") {
@@ -143,7 +147,10 @@ export class PeerNetwork extends EventTarget {
 
     if (message.signal.kind === "offer") {
       this.incoming.set(message.from, message.signal);
-      emit(this, "incoming", { peerId: message.from });
+      emit(this, "incoming", {
+        peerId: message.from,
+        trackId: typeof message.signal.trackId === "string" ? message.signal.trackId : null,
+      });
       return;
     }
     if (message.signal.kind === "answer") {
@@ -229,10 +236,13 @@ export class PeerNetwork extends EventTarget {
     });
   }
 
-  async connect(peerId) {
+  async connect(peerId, trackId = null) {
     this.validatePeerId(peerId);
     if (peerId === this.peerId) throw new Error("Ese es el código de este dispositivo.");
     if (this.peers.has(peerId)) throw new Error("Ya existe una conexión o intento con ese dispositivo.");
+    if (trackId !== null && !TRACK_ID_PATTERN.test(trackId)) {
+      throw new Error("No se pudo identificar la pista pública solicitada.");
+    }
     const peer = this.createPeer(peerId, true);
     try {
       const offer = await peer.pc.createOffer();
@@ -241,6 +251,7 @@ export class PeerNetwork extends EventTarget {
       this.sendSignal(peerId, {
         kind: "offer",
         description: peer.pc.localDescription,
+        ...(trackId ? { trackId } : {}),
       });
     } catch (error) {
       this.closePeer(peerId);

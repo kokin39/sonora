@@ -375,6 +375,40 @@ button:disabled {
   background: #a7adb7;
 }
 
+.auto-share-control {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 16px;
+  cursor: pointer;
+}
+
+.auto-share-control input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.auto-share-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.auto-share-copy strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.auto-share-copy small {
+  max-width: 420px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .record-stage {
   display: grid;
   min-height: 190px;
@@ -1634,9 +1668,9 @@ button:disabled {
   }
 
   .catalog-result .button {
-    min-height: 34px;
-    padding-inline: 9px;
-    font-size: 11px;
+    min-height: 44px;
+    padding-inline: 10px;
+    font-size: 12px;
   }
 
   .share-row .track-actions {
