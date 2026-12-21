@@ -73,6 +73,13 @@
                   <span class="room-fact-divider" aria-hidden="true"></span>
                   <span id="share-status">Ninguna pista pública</span>
                 </div>
+                <label class="auto-share-control" for="auto-share-imports">
+                  <input id="auto-share-imports" type="checkbox" />
+                  <span class="auto-share-copy">
+                    <strong>Publicar automáticamente al importar</strong>
+                    <small>Al activarlo, otras personas en línea podrán encontrar tus nuevas canciones.</small>
+                  </span>
+                </label>
               </div>
               <div class="record-stage" aria-label="Visualizador de audio">
                 <div class="record-disc" id="record-disc" aria-hidden="true">
@@ -116,7 +123,7 @@
             <div class="view-intro">
               <div>
                 <h2 id="catalog-view-title">Música de la comunidad</h2>
-                <p>Busca entre las pistas que otros oyentes publican en esta señalización. El audio viaja de dispositivo a dispositivo.</p>
+                <p>Escribe para buscar canciones públicas y recibirlas aquí, sin ir a Conexiones. El audio viaja directamente entre dispositivos.</p>
               </div>
             </div>
             <form class="catalog-form" id="catalog-form">
@@ -134,14 +141,14 @@
             <div class="view-intro">
               <div>
                 <h2 id="sharing-title">Tus canciones públicas</h2>
-                <p>Al activar Compartir, todas las personas en línea en esta señalización podrán encontrar el nombre y tamaño de la pista. El audio sigue en tu dispositivo hasta que alguien lo solicite.</p>
+                <p>Las pistas marcadas como Compartir aparecen en el catálogo para las personas en línea. El audio sigue en tu dispositivo hasta que alguien lo solicite.</p>
               </div>
               <p class="share-status" id="share-status-detail" aria-live="polite">Ninguna pista pública</p>
             </div>
             <div class="sharing-list" id="sharing-list" aria-live="polite"></div>
             <div class="empty-state" id="empty-sharing">
               <p>Tu catálogo está vacío.</p>
-              <p>Importa canciones y activa Compartir solo en las que quieras publicar.</p>
+              <p>Importa canciones y activa Compartir en las que quieras publicar; también puedes activar la publicación automática en tu biblioteca.</p>
               <button class="button button-secondary view-switch" type="button" data-view="library">Ir a mi biblioteca</button>
             </div>
           </section>

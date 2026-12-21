@@ -33,8 +33,8 @@ function send(socket, value) {
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value));
 }
 
-function sendError(socket, message) {
-  send(socket, { type: "error", message });
+function sendError(socket, message, details = {}) {
+  send(socket, { type: "error", message, ...details });
 }
 
 function notifyCatalogChanged() {
@@ -296,10 +296,23 @@ webSocketServer.on("connection", (socket) => {
       sendError(socket, "La descripción de conexión no es válida.");
       return;
     }
+    if (
+      signal.trackId != null &&
+      (
+        typeof signal.trackId !== "string" ||
+        !TRACK_ID_PATTERN.test(signal.trackId) ||
+        !catalog.get(message.target)?.some((track) => track.id === signal.trackId)
+      )
+    ) {
+      sendError(socket, "La pista solicitada ya no está publicada.", { target: message.target });
+      return;
+    }
 
     const destination = peers.get(message.target);
     if (!destination || destination.readyState !== WebSocket.OPEN) {
-      sendError(socket, "No se encontró ese dispositivo. Comprueba el código y que siga conectado.");
+      sendError(socket, "No se encontró ese dispositivo. Comprueba el código y que siga conectado.", {
+        target: message.target,
+      });
       return;
     }
     send(destination, { type: "signal", from: peerId, signal });

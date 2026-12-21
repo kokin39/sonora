@@ -20,12 +20,24 @@ Abre la dirección local que muestra Vite, normalmente `http://localhost:5173`. 
 
 1. Conecta ambos a la misma Wi‑Fi o red local. En el equipo anfitrión, ejecuta `npm run dev` y permite conexiones entrantes a los puertos TCP `5173` y `8787` en el firewall.
 2. En el segundo equipo abre `http://IP-LOCAL-DEL-ANFITRIÓN:5173`. `localhost` en el segundo equipo no apunta al anfitrión.
-3. En ambos equipos importa archivos manualmente. El dueño marca **Compartir** solo junto a las pistas que autoriza.
-4. Marca **Compartir** solo en las pistas que quieres publicar. Su nombre y tamaño aparecerán en el catálogo para cualquier usuario conectado a esta misma señalización.
-5. En **Buscar canciones**, escribe parte del nombre. Pulsa **Conectar** junto a un resultado y acepta la invitación en el dispositivo que publica la pista.
-6. Cuando se conecten, pulsa **Recibir** junto a la pista. El audio viaja directamente por WebRTC y se guarda en la biblioteca local del receptor; no se comparte automáticamente.
+3. En el equipo que publica, importa los archivos. Marca **Compartir** en las pistas que autorizas o activa **Publicar automáticamente al importar** antes de importar canciones.
+4. En el otro equipo, abre **Explorar** y escribe al menos dos caracteres. Los resultados aparecen mientras escribes; pulsa **Escuchar** junto a una pista.
+5. Sonora conecta los dispositivos, recibe la canción y la guarda en la biblioteca local. Luego intenta reproducirla; si el navegador bloquea el inicio, pulsa **Reproducir**.
 
 El catálogo incluye solo usuarios conectados a la misma instancia de señalización. Si la red no permite llegar al servidor en el puerto `8787`, ni las búsquedas ni las conexiones funcionarán. Se usa el servicio público STUN de Google para ayudar a encontrar rutas de red; la conexión LAN puede depender del navegador y de la configuración de red.
+
+## Probar desde el celular y la laptop
+
+1. Abre la misma URL pública de Sonora en ambos dispositivos.
+2. En el celular, importa el archivo desde **Importar música**. Descargarlo a la carpeta Descargas no lo importa automáticamente en Sonora.
+3. En **Biblioteca**, activa **Compartir** para esa pista o, antes de importar, activa **Publicar automáticamente al importar**. Deja Sonora abierta y conectada. Los archivos `.opus` se aceptan; la reproducción depende de que el navegador pueda decodificar ese formato.
+4. En la laptop, abre **Explorar** y escribe parte del nombre, por ejemplo `AUD-20261130`. El resultado aparece mientras escribes; pulsa **Escuchar** para recibirla y reproducirla sin pasar por **Conexiones**.
+
+La biblioteca del teléfono y la de la laptop son independientes; recibir una pista crea una copia local en el segundo dispositivo. Si el celular cierra o suspende la página, su catálogo puede desaparecer. La búsqueda solo muestra pistas que están compartidas y cuyo dueño permanece conectado.
+
+## Más escuchadas de la semana
+
+El inicio muestra hasta diez pistas públicas con más reproducciones reportadas en los últimos siete días. Solo cuentan reproducciones de pistas que están compartidas mientras su dueño está conectado. El conteo vive en la memoria del servidor y se borra cuando el servicio se reinicia o se duerme; para conservar un ranking semanal entre reinicios hace falta almacenamiento persistente.
 
 ## Probar por internet
 
@@ -41,10 +53,11 @@ La señalización debe estar disponible para ambos pares y para las búsquedas d
 ## Permisos y límites
 
 - Importar requiere una selección explícita. Al marcar **Compartir**, el nombre y tamaño de esa pista se vuelven públicos para cualquier usuario conectado a la misma instancia de señalización mientras el dueño siga en línea. Quitar la marca la retira del catálogo.
-- El contenido se envía únicamente después de que el otro dispositivo pulse **Recibir**. Quitar la marca revoca nuevas solicitudes; una transferencia que ya empezó puede haber enviado algunos fragmentos.
-- El servidor mantiene en memoria un índice temporal de nombres y tamaños publicados, solo mientras sus dueños estén conectados. No persiste el catálogo ni recibe, guarda o retransmite los archivos de audio.
-- El catálogo identifica a cada usuario por su código aleatorio de 12 caracteres. Cualquiera en la misma instancia puede buscar las pistas y enviar una invitación; el dueño debe aceptar la conexión antes de que pueda solicitar la descarga.
+- **Publicar automáticamente al importar** es una preferencia local, desactivada inicialmente; al activarla, solo las próximas importaciones quedan compartidas. Las pistas ya existentes no se publican retroactivamente.
+- El contenido se envía únicamente después de que otra persona pulse **Escuchar** en una pista pública (o **Recibir** en una conexión manual). Quitar la marca revoca nuevas solicitudes; una transferencia que ya empezó puede haber enviado algunos fragmentos.
+- El servidor mantiene en memoria un índice temporal de nombres y tamaños publicados, además de los conteos de reproducción. No persiste el catálogo ni recibe, guarda o retransmite los archivos de audio.
+- El catálogo identifica a cada usuario por su código aleatorio de 12 caracteres. Al pulsar **Escuchar**, el receptor solicita una pista que el dueño ya publicó; Sonora acepta automáticamente esa conexión específica y transfiere solo la pista solicitada. Las invitaciones manuales por código aún requieren aceptación en **Conexiones**.
 - El dueño de cada archivo es responsable de compartir únicamente contenido propio o para el cual tenga autorización.
 - Límite de transferencia: 500 MB por archivo. El navegador debe tener espacio libre suficiente para conservar la biblioteca local y la copia recibida.
 - La disponibilidad de reproducción depende de los formatos de audio compatibles con el navegador.
-- El código aleatorio identifica el dispositivo mientras su sesión esté conectada; cualquiera que lo conozca puede enviar una invitación. La persona receptora debe aceptar o rechazar cada solicitud.
+- El código aleatorio identifica el dispositivo mientras su sesión esté conectada. Las invitaciones manuales por código aún deben aceptarse o rechazarse; las solicitudes desde el catálogo se aceptan solo para una pista que el dueño publicó explícitamente.
