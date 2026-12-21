@@ -263,3 +263,54 @@ test("weekly ranking returns at most ten tracks ordered by play count", async (t
     "Ranking 10.wav",
   ]);
 });
+
+test("track-specific connection offers are routed only for a currently shared track", async (t) => {
+  const server = await startServer();
+  const owner = connect(server.url);
+  const requester = connect(server.url);
+  t.after(async () => {
+    owner.socket.close();
+    requester.socket.close();
+    await server.stop();
+  });
+
+  await Promise.all([owner.open, requester.open]);
+  const [ownerWelcome] = await Promise.all([
+    owner.next((message) => message.type === "welcome"),
+    requester.next((message) => message.type === "welcome"),
+  ]);
+  const trackId = "9ac3a2f0-825e-4e56-a74f-092eeec00201";
+  const published = owner.next((message) => message.type === "catalog-changed");
+  owner.send({ type: "catalog-update", tracks: [{ id: trackId, name: "Pública.wav", size: 1024 }] });
+  await published;
+
+  const forwarded = owner.next((message) => message.type === "signal");
+  requester.send({
+    type: "signal",
+    target: ownerWelcome.peerId,
+    signal: { kind: "offer", trackId, description: { type: "offer", sdp: "v=0\r\n" } },
+  });
+  assert.equal((await forwarded).signal.trackId, trackId);
+
+  const rejected = requester.next((message) => message.type === "error");
+  requester.send({
+    type: "signal",
+    target: ownerWelcome.peerId,
+    signal: {
+      kind: "offer",
+      trackId: "9ac3a2f0-825e-4e56-a74f-092eeec00202",
+      description: { type: "offer", sdp: "v=0\r\n" },
+    },
+  });
+  assert.match((await rejected).message, /ya no está publicada/);
+
+  const manualOffer = owner.next(
+    (message) => message.type === "signal" && message.signal.kind === "offer",
+  );
+  requester.send({
+    type: "signal",
+    target: ownerWelcome.peerId,
+    signal: { kind: "offer", description: { type: "offer", sdp: "v=0\r\n" } },
+  });
+  assert.equal("trackId" in (await manualOffer).signal, false);
+});
