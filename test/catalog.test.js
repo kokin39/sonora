@@ -120,16 +120,17 @@ test("public catalog is searchable while users are online and removes unshared t
     requester.next((message) => message.type === "welcome"),
   ]);
   const ownerId = ownerWelcome.peerId;
+  const trackId = "9ac3a2f0-825e-4e56-a74f-092eeec00101";
 
   const published = requester.next((message) => message.type === "catalog-changed");
-  owner.send({ type: "catalog-update", tracks: [{ name: "Árbol.wav", size: 123 }] });
+  owner.send({ type: "catalog-update", tracks: [{ id: trackId, name: "Árbol.wav", size: 123 }] });
   await published;
 
   const search = requester.next((message) => message.type === "catalog-results" && message.requestId === 1);
   requester.send({ type: "catalog-search", requestId: 1, query: "arbol" });
   const result = await search;
   assert.equal(result.total, 1);
-  assert.deepEqual(result.results, [{ peerId: ownerId, name: "Árbol.wav", size: 123 }]);
+  assert.deepEqual(result.results, [{ peerId: ownerId, trackId, name: "Árbol.wav", size: 123 }]);
 
   const ownSearch = owner.next((message) => message.type === "catalog-results" && message.requestId === 2);
   owner.send({ type: "catalog-search", requestId: 2, query: "arbol" });
@@ -155,4 +156,110 @@ test("public catalog is searchable while users are online and removes unshared t
   assert.equal((await afterDisconnect).total, 0);
 
   assert.equal(requesterWelcome.peerId.length, 12);
+});
+
+test("weekly ranking counts only plays of published tracks and keeps history after unsharing", async (t) => {
+  const server = await startServer();
+  const owner = connect(server.url);
+  const listener = connect(server.url);
+  t.after(async () => {
+    owner.socket.close();
+    listener.socket.close();
+    await server.stop();
+  });
+
+  await Promise.all([owner.open, listener.open]);
+  const [ownerWelcome] = await Promise.all([
+    owner.next((message) => message.type === "welcome"),
+    listener.next((message) => message.type === "welcome"),
+  ]);
+  const trackId = "9ac3a2f0-825e-4e56-a74f-092eeec00102";
+  const publication = listener.next((message) => message.type === "popular-changed");
+  owner.send({
+    type: "catalog-update",
+    tracks: [{ id: trackId, name: "Audio.opus", size: 2048 }],
+  });
+  await publication;
+
+  const firstPlay = listener.next((message) => message.type === "popular-changed");
+  owner.send({ type: "play-event", trackId });
+  await firstPlay;
+  const secondPlay = owner.next((message) => message.type === "popular-changed");
+  listener.send({ type: "play-event", trackId });
+  await secondPlay;
+
+  const ranking = listener.next((message) => message.type === "popular-results" && message.requestId === 1);
+  listener.send({ type: "popular-request", requestId: 1 });
+  assert.deepEqual((await ranking).results, [{
+    trackId,
+    name: "Audio.opus",
+    size: 2048,
+    plays: 2,
+    peerId: ownerWelcome.peerId,
+  }]);
+
+  await listener.next((message) => message.type === "popular-changed");
+  const unpublished = listener.next((message) => message.type === "popular-changed");
+  owner.send({ type: "catalog-update", tracks: [] });
+  await unpublished;
+  const afterUnshare = listener.next((message) => message.type === "popular-results" && message.requestId === 2);
+  listener.send({ type: "popular-request", requestId: 2 });
+  assert.deepEqual((await afterUnshare).results, [{
+    trackId,
+    name: "Audio.opus",
+    size: 2048,
+    plays: 2,
+    peerId: null,
+  }]);
+});
+
+test("weekly ranking returns at most ten tracks ordered by play count", async (t) => {
+  const server = await startServer();
+  const owner = connect(server.url);
+  const firstListener = connect(server.url);
+  const secondListener = connect(server.url);
+  t.after(async () => {
+    owner.socket.close();
+    firstListener.socket.close();
+    secondListener.socket.close();
+    await server.stop();
+  });
+
+  await Promise.all([owner.open, firstListener.open, secondListener.open]);
+  await Promise.all([
+    owner.next((message) => message.type === "welcome"),
+    firstListener.next((message) => message.type === "welcome"),
+    secondListener.next((message) => message.type === "welcome"),
+  ]);
+  const tracks = Array.from({ length: 12 }, (_, index) => ({
+    id: `9ac3a2f0-825e-4e56-a74f-${String(index + 300).padStart(12, "0")}`,
+    name: `Ranking ${String(index + 1).padStart(2, "0")}.wav`,
+    size: 1024,
+  }));
+  const publication = owner.next((message) => message.type === "popular-changed");
+  owner.send({ type: "catalog-update", tracks });
+  await publication;
+
+  for (const track of tracks) firstListener.send({ type: "play-event", trackId: track.id });
+  for (const track of tracks.slice(0, 2)) secondListener.send({ type: "play-event", trackId: track.id });
+  for (let index = 0; index < 14; index += 1) {
+    await owner.next((message) => message.type === "popular-changed");
+  }
+
+  const ranking = firstListener.next((message) => message.type === "popular-results" && message.requestId === 1);
+  firstListener.send({ type: "popular-request", requestId: 1 });
+  const { results } = await ranking;
+  assert.equal(results.length, 10);
+  assert.deepEqual(results.slice(0, 2).map((track) => track.plays), [2, 2]);
+  assert.ok(results.slice(2).every((track) => track.plays === 1));
+  assert.deepEqual(results.slice(2).map((track) => track.name), [
+    "Ranking 03.wav",
+    "Ranking 04.wav",
+    "Ranking 05.wav",
+    "Ranking 06.wav",
+    "Ranking 07.wav",
+    "Ranking 08.wav",
+    "Ranking 09.wav",
+    "Ranking 10.wav",
+  ]);
 });
