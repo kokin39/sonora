@@ -1,0 +1,21 @@
+{
+  "name": "sonora-p2p",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"node server.js\" \"vite --host 0.0.0.0\"",
+    "build": "vite build",
+    "test": "node --test",
+    "start": "node server.js",
+    "preview": "node server.js"
+  },
+  "dependencies": {
+    "@fontsource/dm-sans": "^5.3.1",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "vite": "^6.4.1"
+  }
+}
