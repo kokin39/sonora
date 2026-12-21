@@ -19,10 +19,14 @@ const state = {
   catalogResults: [],
   catalogTotal: 0,
   catalogLoading: false,
+  popularTracks: [],
+  popularRequestId: 0,
+  popularLoading: false,
   downloads: new Map(),
   outgoing: new Set(),
   currentTrack: null,
   currentUrl: null,
+  currentPlaybackCounted: false,
   audioContext: null,
   analyser: null,
   visualizerFrame: 0,
@@ -151,10 +155,89 @@ function updateShareStatus() {
   $("#share-status-detail").textContent = message.textContent;
 }
 
+function renderPopularTracks() {
+  const list = $("#weekly-list");
+  const empty = $("#weekly-empty");
+  list.replaceChildren();
+
+  if (network.state !== "online") {
+    empty.hidden = false;
+    empty.textContent = "Conéctate al catálogo para consultar las reproducciones de esta semana.";
+    return;
+  }
+  if (state.popularLoading && !state.popularTracks.length) {
+    empty.hidden = false;
+    empty.textContent = "Cargando reproducciones…";
+    return;
+  }
+  if (!state.popularTracks.length) {
+    empty.hidden = false;
+    empty.textContent = "Aún no hay reproducciones registradas. Importa una pista en el celular, activa Compartir y déjala abierta mientras la escuchas.";
+    return;
+  }
+
+  empty.hidden = true;
+  state.popularTracks.forEach((track, index) => {
+    const row = document.createElement("li");
+    row.className = "weekly-row";
+
+    const rank = document.createElement("span");
+    rank.className = "weekly-rank";
+    rank.setAttribute("aria-label", `Puesto ${index + 1}`);
+    rank.textContent = String(index + 1);
+
+    const details = document.createElement("div");
+    details.className = "weekly-track-details";
+    const name = document.createElement("span");
+    name.className = "track-name";
+    name.textContent = track.name;
+    name.title = track.name;
+    const meta = document.createElement("span");
+    meta.className = "track-meta";
+    meta.textContent = track.peerId
+      ? `Disponible · Usuario ${track.peerId}`
+      : "El dueño no está conectado ahora";
+    details.append(name, meta);
+
+    const plays = document.createElement("span");
+    plays.className = "weekly-count";
+    plays.textContent = `${new Intl.NumberFormat("es").format(track.plays)} ${track.plays === 1 ? "reproducción" : "reproducciones"}`;
+
+    const peer = track.peerId && state.peers.find((item) => item.peerId === track.peerId);
+    const ownTrack = track.peerId === network.peerId;
+    const connect = createButton(
+      ownTrack ? "Tu pista" : peer?.status === "connected" ? "Conectado" : peer ? "Conectando…" : track.peerId ? "Conectar" : "No disponible",
+      "button button-secondary weekly-connect",
+      `Conectar con el usuario ${track.peerId || "desconectado"}`,
+      () => connectToPeer(track.peerId),
+    );
+    connect.disabled = !track.peerId || ownTrack || Boolean(peer);
+    row.append(rank, details, plays, connect);
+    list.append(row);
+  });
+}
+
+function loadPopularTracks() {
+  if (network.state !== "online") {
+    state.popularLoading = false;
+    renderPopularTracks();
+    return;
+  }
+  state.popularLoading = true;
+  renderPopularTracks();
+  try {
+    state.popularRequestId = network.requestPopular();
+  } catch (error) {
+    state.popularLoading = false;
+    renderPopularTracks();
+    showToast(error.message);
+  }
+}
+
 function syncCatalog() {
   const tracks = state.tracks
     .filter((track) => track.shared)
-    .map(({ name, size }) => ({ name, size }));
+    .map(({ id, name, size }) => ({ id, name, size }));
   network.publishCatalog(tracks);
 }
 
@@ -176,7 +259,7 @@ function renderCatalog() {
     return;
   }
   if (!state.catalogResults.length) {
-    status.textContent = `No hay canciones públicas que coincidan con “${state.catalogQuery}”.`;
+    status.textContent = `No encontramos “${state.catalogQuery}”. En el celular importa el archivo en Sonora, activa Compartir y mantén la página abierta.`;
     return;
   }
 
@@ -268,6 +351,7 @@ function renderPeers() {
   });
   renderRemoteLibraries();
   renderCatalog();
+  renderPopularTracks();
   updateConnectionsEmptyState();
 }
 
@@ -467,6 +551,7 @@ async function finishDownload(peerId, trackId) {
     const blob = new Blob(record.chunks, { type: record.mime || record.track.type || "application/octet-stream" });
     const file = new File([blob], record.name || record.track.name, { type: blob.type, lastModified: Date.now() });
     const saved = createTrack(file);
+    saved.originTrackId = record.track.id;
     await saveTrack(saved);
     state.tracks.push(saved);
     state.downloads.delete(key);
@@ -505,11 +590,13 @@ function renderNetworkState(status) {
   $("#connect-button").disabled = status !== "online";
   $("#copy-code").disabled = !$("#my-peer-code").textContent.match(/^[A-F0-9]{12}$/);
   renderCatalog();
+  renderPopularTracks();
 }
 
 function setCurrentTrack(track) {
   if (state.currentUrl) URL.revokeObjectURL(state.currentUrl);
   state.currentTrack = track;
+  state.currentPlaybackCounted = false;
   state.currentUrl = URL.createObjectURL(track.file);
   audio.src = state.currentUrl;
   audio.load();
@@ -522,10 +609,19 @@ function setCurrentTrack(track) {
   $("#seek-bar").disabled = false;
 }
 
+function countCurrentPlayback() {
+  if (!state.currentTrack || state.currentPlaybackCounted) return;
+  const trackId = state.currentTrack.shared
+    ? state.currentTrack.id
+    : state.currentTrack.originTrackId;
+  if (trackId && network.recordPlay(trackId)) state.currentPlaybackCounted = true;
+}
+
 async function playTrack(track) {
   if (state.currentTrack?.id !== track.id) setCurrentTrack(track);
   try {
     await audio.play();
+    countCurrentPlayback();
     $("#play-toggle").textContent = "Ⅱ";
     $("#play-toggle").setAttribute("aria-label", "Pausar");
     $("#play-toggle").title = "Pausar";
@@ -542,6 +638,7 @@ function stopPlayback() {
   if (state.currentUrl) URL.revokeObjectURL(state.currentUrl);
   state.currentUrl = null;
   state.currentTrack = null;
+  state.currentPlaybackCounted = false;
   $("#playing-title").textContent = "Nada en reproducción";
   $("#playing-subtitle").textContent = "Importa una canción para escucharla";
   $("#play-toggle").textContent = "▶";
@@ -688,7 +785,10 @@ function setupEvents() {
     $("#record-disc").classList.add("is-playing");
     $(".playing-mark").classList.add("is-playing");
   });
-  audio.addEventListener("ended", () => stepTrack(1));
+  audio.addEventListener("ended", () => {
+    state.currentPlaybackCounted = false;
+    stepTrack(1);
+  });
   audio.addEventListener("timeupdate", () => {
     $("#current-time").textContent = formatTime(audio.currentTime);
     $("#seek-bar").value = Number.isFinite(audio.duration) && audio.duration
@@ -708,7 +808,9 @@ function setupEvents() {
     $("#my-peer-code").textContent = event.detail.peerId;
     renderNetworkState(network.state);
     syncCatalog();
+    loadPopularTracks();
     if (state.catalogQuery.length >= 2) searchPublicCatalog(state.catalogQuery);
+    if (!audio.paused) countCurrentPlayback();
   });
   network.addEventListener("error", (event) => showToast(event.detail.message));
   network.addEventListener("catalog-results", (event) => {
@@ -722,6 +824,21 @@ function setupEvents() {
   network.addEventListener("catalog-changed", () => {
     if (state.catalogQuery.length >= 2) searchPublicCatalog(state.catalogQuery);
   });
+  network.addEventListener("popular-results", (event) => {
+    const result = event.detail;
+    if (result.requestId !== state.popularRequestId) return;
+    state.popularLoading = false;
+    state.popularTracks = Array.isArray(result.results)
+      ? result.results.filter((track) =>
+        typeof track?.trackId === "string" &&
+        typeof track.name === "string" &&
+        Number.isSafeInteger(track.plays) &&
+        track.plays > 0
+      ).slice(0, 10)
+      : [];
+    renderPopularTracks();
+  });
+  network.addEventListener("popular-changed", loadPopularTracks);
   network.addEventListener("incoming", (event) => {
     if (event.detail.removed) state.incoming.delete(event.detail.peerId);
     else state.incoming.add(event.detail.peerId);

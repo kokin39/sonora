@@ -459,6 +459,87 @@ button:disabled {
   height: 104px;
 }
 
+.weekly-ranking {
+  margin-top: 24px;
+  padding: 20px 24px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+}
+
+.weekly-ranking .section-heading {
+  align-items: flex-start;
+}
+
+.weekly-ranking .section-heading h2 {
+  font-size: 18px;
+}
+
+.weekly-ranking .section-heading p {
+  max-width: 720px;
+}
+
+.weekly-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weekly-row {
+  display: grid;
+  min-height: 54px;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(130px, auto) 104px;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.weekly-row:last-child {
+  border-bottom: 0;
+}
+
+.weekly-rank {
+  color: var(--accent-ink);
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.weekly-track-details {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.weekly-track-details .track-name,
+.weekly-track-details .track-meta {
+  display: block;
+}
+
+.weekly-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.weekly-connect {
+  min-height: 34px;
+  justify-content: center;
+  padding-inline: 8px;
+  font-size: 12px;
+}
+
+.weekly-empty {
+  margin: 12px 0 4px;
+  padding: 15px 0;
+  border-top: 1px solid var(--border-soft);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .library-list {
   margin-top: 32px;
 }
@@ -1215,6 +1296,10 @@ button:disabled {
     gap: 20px;
   }
 
+  .weekly-ranking {
+    padding: 18px 20px 8px;
+  }
+
   .listening-copy {
     max-width: 680px;
   }
@@ -1386,6 +1471,55 @@ button:disabled {
 
   .library-list {
     margin-top: 25px;
+  }
+
+  .weekly-ranking {
+    margin-top: 18px;
+    padding: 16px 14px 7px;
+  }
+
+  .weekly-ranking .section-heading h2 {
+    font-size: 18px;
+  }
+
+  .weekly-ranking .section-heading p {
+    font-size: 11px;
+  }
+
+  .weekly-row {
+    min-height: 62px;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 2px 8px;
+    padding: 8px 0;
+  }
+
+  .weekly-rank {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    align-self: start;
+    padding-top: 3px;
+  }
+
+  .weekly-track-details {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .weekly-count {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+    font-size: 11px;
+    text-align: left;
+  }
+
+  .weekly-connect {
+    min-height: 32px;
+    grid-column: 3;
+    grid-row: 1 / 3;
+    padding-inline: 7px;
+    font-size: 11px;
   }
 
   .section-heading h2,

@@ -51,36 +51,66 @@ export class PeerNetwork extends EventTarget {
     this.incoming = new Map();
     this.state = "connecting";
     this.catalogSearchId = 0;
+    this.popularRequestId = 0;
+    this.stopped = true;
+    this.reconnectTimer = null;
+    this.reconnectAttempt = 0;
   }
 
   start() {
+    if (!this.stopped) return;
+    this.stopped = false;
+    this.openSocket();
+  }
+
+  openSocket() {
+    if (this.stopped) return;
     const port = import.meta.env.DEV ? "8787" : location.port;
     const authority = port ? `${location.hostname}:${port}` : location.hostname;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${scheme}//${authority}/ws`;
-    this.socket = new WebSocket(url);
+    this.state = "connecting";
+    emit(this, "state", { state: this.state });
+    const socket = new WebSocket(url);
+    this.socket = socket;
 
-    this.socket.addEventListener("open", () => {
+    socket.addEventListener("open", () => {
+      if (this.socket !== socket) return;
+      this.reconnectAttempt = 0;
       this.state = "online";
       emit(this, "state", { state: this.state });
     });
-    this.socket.addEventListener("message", (event) => {
+    socket.addEventListener("message", (event) => {
+      if (this.socket !== socket) return;
       try {
         this.handleSignal(JSON.parse(event.data));
       } catch {
         emit(this, "error", { message: "Se recibió una señal inválida." });
       }
     });
-    this.socket.addEventListener("close", () => {
+    socket.addEventListener("close", () => {
+      if (this.socket !== socket) return;
+      this.socket = null;
       this.state = "offline";
       this.peerId = null;
       emit(this, "state", { state: this.state });
       this.incoming.clear();
+      for (const peerId of this.peers.keys()) this.closePeer(peerId);
+      this.scheduleReconnect();
     });
-    this.socket.addEventListener("error", () => {
-      this.state = "offline";
-      emit(this, "state", { state: this.state });
+    socket.addEventListener("error", () => {
+      if (this.socket === socket) socket.close();
     });
+  }
+
+  scheduleReconnect() {
+    if (this.stopped || this.reconnectTimer) return;
+    const delay = Math.min(1000 * 2 ** Math.min(this.reconnectAttempt, 5), 30000);
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.openSocket();
+    }, delay);
   }
 
   handleSignal(message) {
@@ -99,6 +129,14 @@ export class PeerNetwork extends EventTarget {
     }
     if (message.type === "catalog-changed") {
       emit(this, "catalog-changed");
+      return;
+    }
+    if (message.type === "popular-results") {
+      emit(this, "popular-results", message);
+      return;
+    }
+    if (message.type === "popular-changed") {
+      emit(this, "popular-changed");
       return;
     }
     if (message.type !== "signal" || !message.from || !message.signal) return;
@@ -138,6 +176,21 @@ export class PeerNetwork extends EventTarget {
     const requestId = ++this.catalogSearchId;
     this.socket.send(JSON.stringify({ type: "catalog-search", requestId, query }));
     return requestId;
+  }
+
+  requestPopular() {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      throw new Error("No hay conexión con el catálogo público.");
+    }
+    const requestId = ++this.popularRequestId;
+    this.socket.send(JSON.stringify({ type: "popular-request", requestId }));
+    return requestId;
+  }
+
+  recordPlay(trackId) {
+    if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify({ type: "play-event", trackId }));
+    return true;
   }
 
   createPeer(peerId, initiator) {
@@ -275,8 +328,12 @@ export class PeerNetwork extends EventTarget {
   }
 
   stop() {
+    this.stopped = true;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     for (const peerId of this.peers.keys()) this.closePeer(peerId);
     this.socket?.close();
+    this.socket = null;
   }
 }
 
